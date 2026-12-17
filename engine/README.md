@@ -1,0 +1,10 @@
+# Shared legal chess engine
+
+Original algorithms retained in classes/Chess.cpp and copied verbatim into OriginalAlgorithms.inc; verify_original.py checks original generator, Negamax, and evaluation bodies match. Magic tables and bitboard helper are the existing original files. Original pseudo-legal analysis is separate from gameplay, which uses the same original generator/evaluation and an adapted full-state Negamax. No third-party chess engine.
+
+Desktop game now delegates legal move validation, AI, state, and terminal detection to the shared engine. Promotion choice is in Settings (default queen); board synchronization handles castling/en passant/promotion. Existing game classes and evaluation remain unchanged. Browser clients link engine/ChessEngine.cpp and use ChessEngine.h; no duplicated rules implementation in the client.
+
+Build and test core:
+`clang++ -std=c++17 -O2 -DNATIVE_TEST engine/ChessEngine.cpp engine/test.cpp -o chess-tests && ./chess-tests`
+
+Limitations: current-position draw claims only; common insufficient-material positions supported, rare dead positions and intended-move claims not fully adjudicated. Depth five maximum, 200k node budget. Native/desktop CI and actual desktop interaction review are required before merging. Original main remains unchanged.

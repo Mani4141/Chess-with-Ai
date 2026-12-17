@@ -1,0 +1,24 @@
+name: Chess engine validation
+on:
+  push:
+    branches: ['develop/legal-chess']
+  pull_request:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  core:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 engine/verify_original.py
+      - run: clang++ -std=c++17 -O2 -DNATIVE_TEST engine/ChessEngine.cpp engine/test.cpp -o /tmp/chess-tests
+      - run: /tmp/chess-tests
+  desktop-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build original desktop app with shared engine
+        run: |
+          cmake -S . -B ci-build
+          cmake --build ci-build --config Release --parallel 2
