@@ -117,7 +117,13 @@ static bool claimable(const Position& p,const std::vector<Move>& legal,const std
 }
 static int nodes=0,completed=0,score=0;
 static bool aborted=false;
-static constexpr int budget=200000, mate=1000000;
+// Desktop can afford a larger search; keep the browser worker bounded.
+#ifdef __EMSCRIPTEN__
+static constexpr int budget=1000000;
+#else
+static constexpr int budget=5000000;
+#endif
+static constexpr int mate=1000000;
 static void order(const Position& p,std::vector<Move>& ms){
     auto val=[](char c){switch(std::toupper((unsigned char)c)){case 'P':return 100;case 'N':return 200;case 'B':return 230;case 'R':return 400;case 'Q':return 900;default:return 0;}};
     auto priority=[&](const Move& m){return 10*val(p.b[m.to])-(p.b[m.to]!='0'?val(p.b[m.from]):0)+(m.promo?val("0QRBN"[m.promo]):0)+(m.flag==1?900:0);};
