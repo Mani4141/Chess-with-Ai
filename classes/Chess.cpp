@@ -1,8 +1,10 @@
 #include "Chess.h"
+#include "../engine/ChessEngine.h"
+#include "../Application.h"
 #include <limits>
 #include <cmath>
 #include <cctype>
-#include "Bitboard.h"   // for BitMove + BitboardElement
+#include "bitboard.h"   // for BitMove + BitboardElement
 #include "../imgui/imgui.h"
 #include <iostream>
 #include "MagicBitBoard.h"
@@ -150,10 +152,10 @@ void Chess::setUpBoard()
     getPlayerAt(1)->setAIPlayer(true);
 
     _grid->initializeChessSquares(pieceSize, "boardsquare.png");
+    ChessEngine::reset();
+    _promotion = 'q';
+    syncEngineBoard();
     startGame();
-
-    // Standard starting position
-    FENtoBoard("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR");
 }
 
 void Chess::FENtoBoard(const std::string& fen)
@@ -228,10 +230,20 @@ bool Chess::actionForEmptyHolder(BitHolder &holder)
 bool Chess::canBitMoveFrom(Bit &bit, BitHolder &src)
 {
     int currentPlayer = getCurrentPlayer()->playerNumber() * 128;
-    return (bit.gameTag() & 128) == currentPlayer;
+    return ChessEngine::status() == 0 && (bit.gameTag() & 128) == currentPlayer;
 }
 
 bool Chess::canBitMoveFromTo(Bit &bit, BitHolder &src, BitHolder &dst)
+{
+    if (!canBitMoveFrom(bit, src)) return false;
+    int sx,sy,dx,dy;
+    if(!getCoordsForHolder(src,sx,sy)||!getCoordsForHolder(dst,dx,dy))return false;
+    const std::string prefix = engineSquare(boardIndex(sx,sy))+engineSquare(boardIndex(dx,dy));
+    for(const auto& m:ChessEngine::legalMoves())if(m.substr(0,4)==prefix)return true;
+    return false;
+}
+
+bool Chess::canPseudoBitMoveFromTo(Bit &bit, BitHolder &src, BitHolder &dst)
 {
     if (!canBitMoveFrom(bit, src))
         return false;
@@ -433,6 +445,18 @@ uint64_t Chess::getColorOccupancy(int player) const
 // ===========================================================
 
 void Chess::generateMovesForCurrentPlayer(BitMove* moves, int& count)
+{
+    count=0;
+    const auto& b=ChessEngine::board();
+    for(const auto& m:ChessEngine::legalMoves()){
+        if(count>=256)break;
+        int from=(m[1]-'1')*8+m[0]-'a',to=(m[3]-'1')*8+m[2]-'a';
+        int piece=static_cast<int>(std::string("0PNBRQK").find(char(std::toupper((unsigned char)b[from]))));
+        moves[count++]=BitMove(from,to,piece);
+    }
+}
+
+void Chess::generatePseudoMovesForCurrentPlayer(BitMove* moves, int& count)
 {
     count = 0;
     int player = getCurrentPlayer()->playerNumber();
@@ -805,6 +829,20 @@ int Chess::negamax(std::string& state, int depth, int alpha, int beta, int playe
 
 void Chess::updateAI()
 {
+    if(ChessEngine::status()!=0)return;
+    const int expected=getCurrentPlayer()->playerNumber()==0?1:-1;
+    if(ChessEngine::side()!=expected)return;
+    if(!ChessEngine::ai(5))return;
+    _countMoves=ChessEngine::nodes();
+    if(ChessEngine::status()==7){ClassGame::EndOfTurn();return;}
+    syncEngineBoard();
+    std::cout<<"Moves checked: "<<_countMoves<<"  eval: "<<ChessEngine::originalEvaluation(ChessEngine::board())<<std::endl;
+    endTurn();
+}
+
+// Retained original desktop search for reference; new gameplay uses the shared legal core.
+void Chess::updateLegacyAI()
+{
     int bestVal = negInfinite;
     BitMove bestMove;
     std::string state = stateString();
@@ -974,12 +1012,13 @@ Player* Chess::ownerAt(int x, int y) const
 
 Player* Chess::checkForWinner()
 {
-    return nullptr;
+    int result=ChessEngine::status();
+    return result==1?getPlayerAt(0):result==2?getPlayerAt(1):nullptr;
 }
 
 bool Chess::checkForDraw()
 {
-    return false;
+    return ChessEngine::status()>=3;
 }
 
 
@@ -1020,3 +1059,40 @@ void Chess::stopGame()
         square->destroyBit();
     });
 }
+
+std::string Chess::engineSquare(int sq)
+{
+    return std::string(1,char('a'+sq%8))+char('1'+sq/8);
+}
+
+void Chess::syncEngineBoard()
+{
+    const auto& state=ChessEngine::board();
+    _grid->forEachSquare([&](ChessSquare* square,int x,int y){
+        char desired=state[boardIndex(x,y)];
+        if(pieceNotation(x,y)==desired)return;
+        square->destroyBit();
+        if(desired=='0')return;
+        int piece=static_cast<int>(std::string("0PNBRQK").find(char(std::toupper((unsigned char)desired))));
+        Bit* bit=PieceForPlayer(std::isupper((unsigned char)desired)?0:1,static_cast<ChessPiece>(piece));
+        square->setBit(bit);bit->setParent(square);bit->setPosition(square->getPosition());
+    });
+}
+
+void Chess::bitMovedFromTo(Bit &bit, BitHolder &src, BitHolder &dst)
+{
+    int sx,sy,dx,dy;
+    if(!getCoordsForHolder(src,sx,sy)||!getCoordsForHolder(dst,dx,dy)){syncEngineBoard();return;}
+    std::string move=engineSquare(boardIndex(sx,sy))+engineSquare(boardIndex(dx,dy));
+    const auto& b=ChessEngine::board();
+    char piece=b[boardIndex(sx,sy)];
+    if((piece=='P'||piece=='p')&&(dy==0||dy==7))move+=_promotion;
+    if(!ChessEngine::play(move)){syncEngineBoard();return;}
+    syncEngineBoard();
+    endTurn();
+}
+
+void Chess::setPromotion(char choice){if(std::string("qrbn").find(choice)!=std::string::npos)_promotion=choice;}
+bool Chess::isInCheck() const{return ChessEngine::inCheck();}
+bool Chess::canClaimDraw() const{return ChessEngine::canClaim();}
+void Chess::claimDraw(){if(ChessEngine::claim())ClassGame::EndOfTurn();}

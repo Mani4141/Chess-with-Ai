@@ -5,7 +5,7 @@
 #include "classes/Othello.h"
 #include "classes/Connect4.h"
 #include "classes/Chess.h"
-#include "classes/Bitboard.h"   // for BitMove
+#include "classes/bitboard.h"   // for BitMove
 
 namespace ClassGame {
         //
@@ -86,10 +86,15 @@ namespace ClassGame {
                     }
                     ImGui::TextWrapped("Current Board State: %s", game->stateString().c_str());
 
-                    // --- Debug move generator (for Chess) ---
+                    // Chess-only controls; avoid casting other games to Chess.
+                    if (auto* chessGame = dynamic_cast<Chess*>(game)) {
+                    static int promotionChoice = 0;
+                    const char* choices[] = {"Queen", "Rook", "Bishop", "Knight"};
+                    ImGui::Combo("Promote pawn to", &promotionChoice, choices, 4);
+                    chessGame->setPromotion("qrbn"[promotionChoice]);
+                    if(chessGame->isInCheck()) ImGui::Text("Check");
+                    if(!gameOver && chessGame->canClaimDraw() && ImGui::Button("Claim draw")) chessGame->claimDraw();
                     if (ImGui::Button("Debug Move Generator")) {
-                        // assume you only press this while Chess is running
-                        Chess* chessGame = static_cast<Chess*>(game);
                         BitMove moves[256];
                         int moveCount = 0;
                         chessGame->generateMovesForCurrentPlayer(moves, moveCount);
@@ -110,13 +115,14 @@ namespace ClassGame {
                             ImGui::Text("Note: expected 20 moves from initial position.");
                         }
                     }
+                    } // chess-only controls
                 }
                 ImGui::End();
 
                 // Game window
                 ImGui::Begin("GameWindow");
                 if (game) {
-                    if (game->gameHasAI() && (game->getCurrentPlayer()->isAIPlayer() || game->_gameOptions.AIvsAI))
+                    if (!gameOver && game->gameHasAI() && (game->getCurrentPlayer()->isAIPlayer() || game->_gameOptions.AIvsAI))
                     {
                         game->updateAI();
                     }

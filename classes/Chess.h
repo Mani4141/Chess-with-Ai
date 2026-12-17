@@ -1,5 +1,5 @@
 #pragma once
-#include "Bitboard.h"
+#include "bitboard.h"
 #include "Game.h"
 #include "Grid.h"
 #include <vector>
@@ -32,6 +32,11 @@ public:
 
     bool gameHasAI() override { return true; }
     void updateAI() override;
+    void bitMovedFromTo(Bit &bit, BitHolder &src, BitHolder &dst) override;
+    void setPromotion(char choice);
+    bool isInCheck() const;
+    bool canClaimDraw() const;
+    void claimDraw();
 
     void stopGame() override;
 
@@ -47,6 +52,13 @@ public:
     Grid* getGrid() override { return _grid; }
 
 private:
+    void syncEngineBoard();
+    static std::string engineSquare(int sq);
+    char _promotion = 'q';
+    bool canPseudoBitMoveFromTo(Bit &, BitHolder &, BitHolder &);
+    void generatePseudoMovesForCurrentPlayer(BitMove*, int&);
+    void updateLegacyAI();
+
     // Internal piece-type enum just for movement logic
     enum PieceType {
         PT_None,
