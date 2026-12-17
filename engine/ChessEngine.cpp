@@ -118,11 +118,8 @@ static bool claimable(const Position& p,const std::vector<Move>& legal,const std
 static int nodes=0,completed=0,score=0;
 static bool aborted=false;
 // Desktop can afford a larger search; keep the browser worker bounded.
-#ifdef __EMSCRIPTEN__
-static constexpr int budget=1000000;
-#else
+// Identical node allowance for native and browser searches.
 static constexpr int budget=5000000;
-#endif
 static constexpr int mate=1000000;
 static void order(const Position& p,std::vector<Move>& ms){
     auto val=[](char c){switch(std::toupper((unsigned char)c)){case 'P':return 100;case 'N':return 200;case 'B':return 230;case 'R':return 400;case 'Q':return 900;default:return 0;}};
@@ -161,7 +158,7 @@ static bool play(const std::string& text){
     return false;
 }
 static bool ai(int depth){
-    if(status()||depth<1||depth>5)return false;
+    if(status()||depth<1||depth>8)return false;
     auto ms=moves(live);if(ms.empty())return false;
     if(claimable(live,ms,keys)){claimed=true;return true;}
     order(live,ms);Move best=ms.front();nodes=completed=score=0;aborted=false;
