@@ -185,6 +185,78 @@ static void undo(){
     do{history.pop_back();keys.pop_back();log.pop_back();}while(history.size()>1&&history.back().side==-1);
     live=history.back();claimed=false;nodes=completed=score=0;
 }
+
+static bool parseAnalysisFen(const std::string& text,Position& p,std::string& error){
+    std::istringstream in(text);std::string placement,turn,rights,ep,half,full,extra;
+    auto reject=[&](const char* msg){error=msg;return false;};
+    if(!(in>>placement>>turn>>rights>>ep>>half>>full)||(in>>extra))return reject("FEN must contain six fields.");
+    p.b.assign(64,'0');int rank=7,file=0;
+    for(char c:placement){
+        if(c=='/'){if(file!=8||rank<=0)return reject("Invalid board ranks.");rank--;file=0;continue;}
+        if(c>='1'&&c<='8'){file+=c-'0';if(file>8)return reject("Invalid rank width.");continue;}
+        if(std::string("PNBRQKpnbrqk").find(c)==std::string::npos||file>=8)return reject("Invalid piece or rank width.");
+        p.b[rank*8+file++]=c;
+    }
+    if(rank!=0||file!=8||!validBoard(p.b,1))return reject("Use eight ranks and exactly one king per color.");
+    if(turn!="w"&&turn!="b")return reject("Invalid side to move.");
+    p.side=turn=="w"?1:-1;p.rights=0;
+    if(rights!="-")for(char c:rights){
+        auto i=std::string("KQkq").find(c);if(i==std::string::npos||(p.rights&(1<<i)))return reject("Invalid castling rights.");
+        p.rights|=1<<i;
+    }
+    if(((p.rights&3)&&p.b[4]!='K')||((p.rights&12)&&p.b[60]!='k')||((p.rights&1)&&p.b[7]!='R')||((p.rights&2)&&p.b[0]!='R')||((p.rights&4)&&p.b[63]!='r')||((p.rights&8)&&p.b[56]!='r'))return reject("Castling rights require the king and rook on their home squares.");
+    auto number=[](const std::string& s,int& out){if(s.empty()||s.size()>8||s.find_first_not_of("0123456789")!=std::string::npos)return false;out=std::stoi(s);return true;};
+    if(!number(half,p.half)||!number(full,p.full)||p.full<1)return reject("Invalid move counters.");
+    p.ep=-1;
+    if(ep!="-"){
+        if(ep.size()!=2||ep[0]<'a'||ep[0]>'h'||ep[1]!=(p.side==1?'6':'3'))return reject("Invalid en passant target for this turn.");
+        p.ep=(ep[1]-'1')*8+ep[0]-'a';
+        if(p.b[p.ep]!='0'||p.b[p.ep-8*p.side]!=(p.side==1?'p':'P')||p.b[p.ep+8*p.side]!='0'||p.half!=0)return reject("En passant target must follow a pawn double-step.");
+    }
+    for(int i=0;i<64;i++)if((i<8||i>=56)&&(p.b[i]=='P'||p.b[i]=='p'))return reject("Pawns cannot occupy the first or eighth rank.");
+    for(int s:{1,-1}){int count=0,pawns=0;for(char c:p.b)if(color(c)==s){count++;if(c=='P'||c=='p')pawns++;}
+        if(count>16||pawns>8)return reject("Too many pieces or pawns for one color.");
+    }
+    if(check(p,-p.side))return reject("The side not to move cannot already be in check.");
+    return true;
+}
+// Analysis uses a local position and history. Preserve live-game telemetry as well.
+static std::string analyzePosition(const std::string& fenText,int requestedSide,int depth){
+    initChess();Position p;std::string error;
+    auto fail=[](const std::string& s){return std::string("{\"error\":\"")+s+"\"}";};
+    if(depth<1||depth>8||(requestedSide!=1&&requestedSide!=-1))return fail("Invalid analysis depth or side.");
+    if(!parseAnalysisFen(fenText,p,error))return fail(error);
+    bool hypothetical=p.side!=requestedSide;
+    if(hypothetical){p.side=requestedSide;p.ep=-1;if(check(p,-p.side))return fail("This side cannot legally move next: the other king is already in check.");}
+    auto ms=moves(p);std::vector<std::string> localKeys={key(p,ms)};
+    int end=outcome(p,ms,localKeys),rootScore=0,done=0,visited=0;std::string bestMove;
+    if(end){rootScore=end<=2?-mate:0;}
+    else{
+        int oldNodes=nodes,oldCompleted=completed,oldScore=score;bool oldAborted=aborted;
+        nodes=0;aborted=false;order(p,ms);Move best=ms.front();
+        // Same root search and iterative deepening as playable AI. Unlike the game,
+        // analyze legal moves even when a draw claim is available, reporting it separately.
+        for(int d=1;d<=depth;d++){
+            int bestVal=-mate*2;Move candidate=best;
+            for(auto m:ms){int v=-search(apply(p,m),d-1,-mate*2,-bestVal,1,localKeys);if(aborted)break;if(v>bestVal){bestVal=v;candidate=m;}}
+            if(aborted)break;
+            best=candidate;rootScore=bestVal;done=d;
+            auto it=std::find_if(ms.begin(),ms.end(),[&](Move m){return uci(m)==uci(best);});if(it!=ms.end())std::rotate(ms.begin(),it,it+1);
+            if(std::abs(rootScore)>=mate-100)break;
+        }
+        bestMove=uci(best);visited=nodes;
+        nodes=oldNodes;completed=oldCompleted;score=oldScore;aborted=oldAborted;
+    }
+    bool drawAvailable=!end&&claimable(p,ms,localKeys);
+    int effective=drawAvailable?std::max(rootScore,0):rootScore;
+    std::ostringstream o;o<<"{\"side\":"<<p.side<<",\"hypothetical\":"<<(hypothetical?"true":"false")
+      <<",\"score\":"<<effective*p.side<<",\"staticScore\":"<<chess.evaluateBoard(p.b)
+      <<",\"bestMove\":\""<<bestMove<<"\",\"depth\":"<<done<<",\"nodes\":"<<visited<<",\"status\":"<<end
+      <<",\"legalMoves\":"<<ms.size()<<",\"claim\":"<<(drawAvailable?"true":"false")
+      <<",\"claimPreferred\":"<<(drawAvailable&&rootScore<0?"true":"false")<<"}";
+    return o.str();
+}
+
 #ifdef NATIVE_TEST
 static Position fen(const std::string& text){
     std::istringstream in(text);std::string placement,side,rights,ep;Position p;p.b.assign(64,'0');in>>placement>>side>>rights>>ep>>p.half>>p.full;
@@ -217,6 +289,15 @@ static void tests(){
     auto draw=fen("7k/8/8/8/8/8/R7/K7 w - - 150 76");assert(outcome(draw,moves(draw),{})==5);
     reset();for(int i=0;i<4;i++){assert(play("g1f3")&&play("g8f6")&&play("f3g1")&&play("f6g8"));if(i==1)assert(claimable(live,moves(live),keys));}assert(status()==6);
     reset();assert(!play("e2e5"));assert(play("e2e4"));auto replies=moves(live);assert(ai(3));bool found=false;for(auto m:replies)if(uci(m)==log.back())found=true;assert(found&&live.side==1&&nodes>0&&completed>0);undo();assert(live.b==Position{}.b&&log.empty());
+    const std::string before=snapshot();
+    auto white=analyzePosition("7k/8/8/8/8/8/Q7/K7 w - - 0 1",1,2);
+    assert(white.find("\"bestMove\":\"")!=std::string::npos&&white.find("\"depth\":2")!=std::string::npos);
+    assert(snapshot()==before);
+    auto invalid=analyzePosition("8/8/8/8/8/8/8/8 w - - 0 1",1,2);assert(invalid.find("\"error\"")!=std::string::npos);
+    auto checkMate=analyzePosition("7k/6Q1/6K1/8/8/8/8/8 b - - 0 1",-1,2);assert(checkMate.find("\"status\":1")!=std::string::npos);
+    assert(analyzePosition("7k/6Q1/6K1/8/8/8/8/8 b - - 0 1",1,2).find("\"error\"")!=std::string::npos);
+    auto other=analyzePosition("7k/8/8/8/8/8/Q7/K7 w - - 0 1",-1,2);assert(other.find("\"hypothetical\":true")!=std::string::npos);
+    std::cout<<"Custom FEN analysis, terminal positions, hypothetical turn and game-state isolation passed.\n";
     std::cout<<"Legal chess: 3 perft positions, castling, pins, en passant, promotion, mate/stalemate, draws, legal AI and undo passed.\n";
 }
 #endif
@@ -240,6 +321,7 @@ int nodes(){return legalchess::nodes;}
 int completedDepth(){return legalchess::completed;}
 int score(){return legalchess::score;}
 std::string snapshot(){return legalchess::snapshot();}
+std::string analyzePosition(const std::string& fen,int side,int depth){return legalchess::analyzePosition(fen,side,depth);}
 int originalEvaluation(const std::string& b){return validBoard(b,1)?chess.evaluateBoard(b):0;}
 int originalMoveCount(const std::string& b,int side){if(!validBoard(b,side))return -1;initChess();return int(chess.generateAllMoves(b,side).size());}
 int originalAnalyze(const std::string& b,int side,int depth){

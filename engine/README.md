@@ -8,3 +8,5 @@ Build and test core:
 `clang++ -std=c++17 -O2 -DNATIVE_TEST engine/ChessEngine.cpp engine/test.cpp -o chess-tests && ./chess-tests`
 
 Limitations: current-position draw claims only; common insufficient-material positions supported, rare dead positions and intended-move claims not fully adjudicated. Depth eight maximum in the shared playable engine, 5 million nodes on both desktop and WebAssembly. Desktop still requests five plies by default. Evaluation, move generation and search recurrence unchanged. Native/desktop CI and actual desktop interaction review are required before merging. Original main remains unchanged.
+
+Custom analysis API accepts validated six-field FEN and a requested side, reports White-perspective search score and best legal UCI move, and leaves live game state unchanged. Opposite-turn analysis is hypothetical, clears en passant and is rejected if it would leave the nonmoving king in check. FEN alone cannot reconstruct repetition history; full historical reachability is not verified.

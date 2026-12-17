@@ -20,6 +20,8 @@ int nodes();
 int completedDepth();
 int score();
 std::string snapshot();
+// Non-mutating legal search; white-perspective score and UCI best move as JSON.
+std::string analyzePosition(const std::string& fen,int side,int depth);
 int originalEvaluation(const std::string& board);
 int originalMoveCount(const std::string& board,int side);
 int originalAnalyze(const std::string& board,int side,int depth);
